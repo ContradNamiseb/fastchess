@@ -13,6 +13,8 @@
 #include <core/memory/scope_guard.hpp>
 #include <core/rand.hpp>
 #include <game/pgn/pgn_builder.hpp>
+#include <matchmaking/elo/elo_pentanomial.hpp>
+#include <matchmaking/elo/elo_wdl.hpp>
 #include <matchmaking/output/output_factory.hpp>
 #include <matchmaking/tournament/roundrobin/scheduler.hpp>
 
@@ -128,6 +130,36 @@ void RoundRobin::createMatch(const Scheduler::Pairing& pairing) {
             allMatchesPlayed()) {
             output_->printInterval(sprt_, updated_stats, first.name, second.name, engines, cfg.opening.file,
                                    scoreboard_);
+        }
+
+        if (events::EventWriter::enabled()) {
+            events::json standings;
+            standings["event"]        = "standings";
+            standings["games_played"] = initial_matchcount_ + match_count_.load() + 1;
+            standings["total_games"]  = final_matchcount_.load();
+            standings["sprt_enabled"] = sprt_.isEnabled();
+            if (sprt_.isEnabled()) {
+                const auto sprt_stats = scoreboard_.getStats(first.name, second.name);
+                standings["sprt"] = events::json{{"llr", sprt_.getLLR(sprt_stats, cfg.report_penta)}};
+            }
+            auto engines_json = events::json::array();
+            for (const auto& ec : *config::EngineConfigs) {
+                const auto st = scoreboard_.getAllStats(ec.name);
+                double elo_diff = 0.0, elo_err = 0.0;
+                if (st.sum() > 0) {
+                    std::unique_ptr<elo::EloBase> e;
+                    if (cfg.report_penta) e = std::make_unique<elo::EloPentanomial>(st);
+                    else e = std::make_unique<elo::EloWDL>(st);
+                    if (std::isfinite(e->diff())) elo_diff = e->diff();
+                    if (std::isfinite(e->error())) elo_err = e->error();
+                }
+                engines_json.push_back(events::json{
+                    {"name", ec.name}, {"games", st.sum()}, {"wins", st.wins}, {"losses", st.losses},
+                    {"draws", st.draws}, {"score", st.sum() > 0 ? st.pointsRatio() : 0.0},
+                    {"elo", elo_diff}, {"elo_error", elo_err}});
+            }
+            standings["engines"] = std::move(engines_json);
+            events::EventWriter::emit(standings);
         }
 
         updateSprtStatus({first, second}, engines);

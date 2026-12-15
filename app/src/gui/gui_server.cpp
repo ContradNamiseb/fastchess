@@ -287,8 +287,17 @@ class GuiSession {
         chess::Board b;
         if (!b.setFen(start_fen_)) return errorReply(req, "invalid start position");
         auto tag = [&](const char* key, const std::string& fallback) -> std::string {
-            if (req.contains(key) && req[key].is_string()) return req[key].get<std::string>();
-            return fallback;
+            const std::string raw = req.contains(key) && req[key].is_string()
+                                        ? req[key].get<std::string>()
+                                        : fallback;
+            std::string escaped;
+            escaped.reserve(raw.size());
+            for (char c : raw) {
+                if (c == '\r' || c == '\n') continue;
+                if (c == '"') escaped += "\\\"";
+                else escaped += c;
+            }
+            return escaped;
         };
         const std::string result = tag("result", resultString());
         const std::string start_fen = start_fen_;
@@ -477,6 +486,7 @@ class GuiSession {
                 json pv_san = json::array();
                 for (const auto& mv : info.pv) {
                     const auto m = chess::uci::uciToMove(b, mv);
+                    if (m == chess::Move::NO_MOVE) break;
                     pv_san.push_back(chess::uci::moveToSan(b, m));
                     b.makeMove<true>(m);
                 }

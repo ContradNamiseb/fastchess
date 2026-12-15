@@ -650,7 +650,7 @@ engine::process::IProcess::LineCallback Match::thinkingCallback(const Player& us
         if (last && now - *last < interval) return;
 
         const auto info = engine::UciEngine::parseInfo(line);
-        if (info.multipv && *info.multipv != 1) return;
+        if (info.multipv && *info.multipv != 1 && !config::TournamentConfig->events.multipv) return;
         if (!info.score) return;
 
         last = now;
@@ -662,6 +662,7 @@ engine::process::IProcess::LineCallback Match::thinkingCallback(const Player& us
         event["side"]   = events::sideName(us_color);
         event["engine"] = us.engine.getConfig().name;
         event["score"]  = events::scoreJson(*info.score, us_color);
+        if (info.multipv) event["multipv"] = *info.multipv;
 
         if (info.lowerbound) event["bound"] = "lower";
         if (info.upperbound) event["bound"] = "upper";

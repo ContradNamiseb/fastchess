@@ -11,6 +11,8 @@ struct Events {
     std::string file;
     // emit throttled "thinking" events while an engine searches
     bool info = false;
+    // include every MultiPV line in thinking events instead of only MultiPV 1
+    bool multipv = false;
     // minimum interval between two thinking events of one game, in milliseconds
     int info_interval_ms = 250;
 

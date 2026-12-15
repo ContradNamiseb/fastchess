@@ -496,6 +496,8 @@ void parseEvents(const KeyValuePairs& params, ArgumentData& argument_data) {
             events.file = value;
         } else if (key == "info" && is_bool(value)) {
             events.info = value == "true";
+        } else if (key == "multipv" && is_bool(value)) {
+            events.multipv = value == "true";
         } else if (key == "interval") {
             events.info_interval_ms = parseScalar<int>(value);
             if (events.info_interval_ms < 0) OptionsParser::throwMissing("events", key, value);
