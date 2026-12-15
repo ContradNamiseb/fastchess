@@ -455,11 +455,12 @@ class GuiSession {
 
         const chess::Color stm = board_.sideToMove();
         const std::string id = s->id;
+        const chess::Board searchBoard = board_;
 
         // Install reader + line callback BEFORE sending anything so an instant
         // reply (fast mates, nodes 1) cannot arrive before we are listening.
         s->engine->setupReadEngine();
-        s->engine->setLineCallback([id, stm](const std::string& line) {
+        s->engine->setLineCallback([id, stm, searchBoard](const std::string& line) {
             if (line.rfind("info ", 0) != 0 || line.find("info string") != std::string::npos) return;
             const auto info = engine::UciEngine::parseInfo(line);
             if (!info.score.has_value()) return;
@@ -471,6 +472,17 @@ class GuiSession {
                 {"score", sc.isMate() ? json{{"mate", value}} : json{{"cp", value}}},
                 {"pv", info.pv},
             };
+            try {
+                chess::Board b = searchBoard;
+                json pv_san = json::array();
+                for (const auto& mv : info.pv) {
+                    const auto m = chess::uci::uciToMove(b, mv);
+                    pv_san.push_back(chess::uci::moveToSan(b, m));
+                    b.makeMove<true>(m);
+                }
+                if (!pv_san.empty()) ev["pv_san"] = pv_san;
+            } catch (...) {
+            }
             if (info.seldepth) ev["seldepth"] = *info.seldepth;
             if (info.nodes) ev["nodes"] = *info.nodes;
             if (info.nps) ev["nps"] = *info.nps;

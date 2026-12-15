@@ -136,7 +136,7 @@ Async events:
 ```json
 {"event":"engine_info","engine":"lc0","depth":24,"seldepth":40,
  "score":{"cp":31},"nodes":1200000,"nps":97000,"time_ms":12000,
- "pv":["e2e4","e7e5"],"multipv":1,"bound":"lower"}
+ "pv":["e2e4","e7e5"],"pv_san":["e4","e5"],"multipv":1,"bound":"lower"}
 {"event":"bestmove","engine":"lc0","move":"e2e4","ok":true}
 ```
 
