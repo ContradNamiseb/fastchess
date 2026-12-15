@@ -71,6 +71,7 @@ UHO*
 
 # Build
 tmp
+build-win/
 
 #
 log.txt
