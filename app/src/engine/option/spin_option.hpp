@@ -53,6 +53,15 @@ class SpinOption : public UCIOption {
 
     Type getType() const override { return Type::Spin; }
 
+    std::string getMin() const override {
+        if constexpr (std::is_floating_point_v<T>) return fmt::format("{:.6f}", minValue);
+        else return fmt::format("{}", minValue);
+    }
+    std::string getMax() const override {
+        if constexpr (std::is_floating_point_v<T>) return fmt::format("{:.6f}", maxValue);
+        else return fmt::format("{}", maxValue);
+    }
+
    private:
     std::string name;
     T value;

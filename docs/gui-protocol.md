@@ -48,6 +48,18 @@ in order. Illegal FEN/moves reply `ok:false`.
 
 Validates legality; reply includes `move`, `san`, and the full state.
 
+### State fields (returned by `state`, `set_position`, `apply_move`, `import_pgn`)
+
+`fen`, `start_fen`, `side` (`white`/`black`), `in_check`, `game_over`, `result`
+(`ongoing` or `1-0`/`0-1`/`1/2-1/2`), `termination` (`none`, `checkmate`,
+`stalemate`, `insufficient_material`, `fifty_move_rule`, `threefold_repetition`),
+`legal_moves` (UCI), `legal_san` (SAN, same order as `legal_moves`), and
+`history`: `[{"uci":"e2e4","san":"e4","fen":"<fen after move>"}, ...]` for every
+move played from `start_fen`.
+
+`import_pgn` also accepts FEN-only PGNs with zero moves (when the PGN has a
+`FEN` header).
+
 ### `import_pgn`
 
 ```json
@@ -59,17 +71,12 @@ Loads the first playable game (uses its `FEN` header when present).
 ### `export_pgn`
 
 ```json
-{"id":5,"cmd":"export_pgn"}
+{"id":5,"cmd":"export_pgn","event":"My Event","white":"Alice","black":"Bob","result":"1-0"}
 ```
 
-Replies with `pgn` string (minimal tags, SAN moves, `*` result).
-
-### State fields (returned by `state`, `set_position`, `apply_move`, `import_pgn`)
-
-`fen`, `side` (`white`/`black`), `in_check`, `game_over`, `result`
-(`ongoing` or `1-0`/`0-1`/`1/2-1/2`), `termination` (`none`, `checkmate`,
-`stalemate`, `insufficient_material`, `fifty_move_rule`, `threefold_repetition`),
-`legal_moves` (UCI), `san_moves` (SAN, same order).
+All tag overrides are optional; defaults are `Event "FastChess GUI"`, `White "?"`,
+`Black "?"`, and the board's actual game result (`1-0`/`0-1`/`1/2-1/2`, or `*`
+while ongoing). Move numbers start at the position's `fullMoveNumber`.
 
 ## Engine commands
 
@@ -84,14 +91,27 @@ Engine ids are arbitrary strings supplied by the client (`engine_id`); request
  "dir":"<optional working dir>","options":{"Hash":"256"}}
 ```
 
-Replies with the engine `name`, `author`, and typed `options`
-(`name`, `type`, `value` where type is `button|check|combo|spin|string`).
+Replies with the engine `name`, `author`, and typed `options` (`name`, `type`,
+`value` where type is `button|check|combo|spin|string`; `spin` options also carry
+`min`/`max`, `combo` options carry `vars[]`). String option values are passed
+through unquoted.
+
+### `engine_newgame`
+
+```json
+{"id":61,"cmd":"engine_newgame","engine_id":"lc0"}
+```
+
+Sends `ucinewgame` + `isready` (rejected while a search is running — stop first).
 
 ### `engine_setoption`
 
 ```json
 {"id":7,"cmd":"engine_setoption","engine_id":"lc0","name":"Threads","value":"2"}
 ```
+
+Rejected while the engine is searching (UCI rule); waits for `isready` before
+replying.
 
 ### `engine_go`
 
@@ -101,10 +121,15 @@ Replies with the engine `name`, `author`, and typed `options`
 
 Optional time controls: `wtime`,`btime`,`winc`,`binc`,`movestogo` (ms); or
 `movetime` (ms); or `depth`; or `nodes`; or `"infinite":true`. `"multipv":N`
-sets the UCI `MultiPV` option before searching. Position sent to the engine is
-the current board FEN.
+sets the UCI `MultiPV` option (with `isready` sync) before searching. The
+position sent to the engine is the full game: `position startpos moves …` or
+`position fen <start_fen> moves …`, preserving history for repetition detection
+and lc0 history planes. The reader and line callback are installed before any
+engine command is written, so instant replies cannot be missed.
 
-Reply `ok:true` immediately; the search runs on a worker thread.
+Replies `ok:true` immediately; the search runs on a worker thread. A completed
+search's thread is joined before the next `engine_go`, so back-to-back searches
+are safe without an explicit `engine_stop`.
 
 Async events:
 

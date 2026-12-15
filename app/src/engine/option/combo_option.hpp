@@ -34,6 +34,8 @@ class ComboOption : public UCIOption {
 
     Type getType() const override { return Type::Combo; }
 
+    std::vector<std::string> getChoices() const override { return options; }
+
    private:
     std::string name;
     std::vector<std::string> options;

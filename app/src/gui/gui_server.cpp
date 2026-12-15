@@ -123,6 +123,7 @@ class GuiSession {
         if (cmd == "import_pgn") return importPgn(req);
         if (cmd == "export_pgn") return exportPgn(req);
         if (cmd == "engine_load") return engineLoad(req);
+        if (cmd == "engine_newgame") return engineNewGame(req);
         if (cmd == "engine_setoption") return engineSetOption(req);
         if (cmd == "engine_go") return engineGo(req);
         if (cmd == "engine_stop") return engineStop(req);
@@ -153,31 +154,52 @@ class GuiSession {
     json stateJson() const {
         chess::Movelist legal;
         chess::movegen::legalmoves(legal, board_);
-        json uci_moves = json::array();
-        json san_moves = json::array();
+        json legal_uci = json::array();
+        json legal_san = json::array();
         for (const auto& m : legal) {
-            uci_moves.push_back(chess::uci::moveToUci(m));
+            legal_uci.push_back(chess::uci::moveToUci(m));
             try {
-                san_moves.push_back(chess::uci::moveToSan(board_, m));
+                legal_san.push_back(chess::uci::moveToSan(board_, m));
             } catch (...) {
-                san_moves.push_back(chess::uci::moveToUci(m));
+                legal_san.push_back(chess::uci::moveToUci(m));
+            }
+        }
+        // Full played history from the start position, so the GUI can show
+        // SAN notation and scrub plies without extra round-trips.
+        json history = json::array();
+        chess::Board replay;
+        if (replay.setFen(start_fen_)) {
+            for (const auto& mv : moves_) {
+                try {
+                    const auto m = chess::uci::uciToMove(replay, mv);
+                    const auto san = chess::uci::moveToSan(replay, m);
+                    replay.makeMove<true>(m);
+                    history.push_back(json{{"uci", mv}, {"san", san}, {"fen", replay.getFen()}});
+                } catch (...) {
+                    break;
+                }
             }
         }
         auto over = board_.isGameOver();
         return json{
             {"fen", board_.getFen()},
+            {"start_fen", start_fen_},
             {"side", sideName(board_.sideToMove())},
             {"in_check", board_.inCheck()},
             {"game_over", over.second != chess::GameResult::NONE},
-            {"result", over.second == chess::GameResult::NONE
-                           ? "ongoing"
-                           : (over.second == chess::GameResult::DRAW
-                                  ? "1/2-1/2"
-                                  : (board_.sideToMove() == chess::Color::WHITE ? "0-1" : "1-0"))},
+            {"result", over.second == chess::GameResult::NONE ? "ongoing" : resultString()},
             {"termination", reasonName(over.first)},
-            {"legal_moves", uci_moves},
-            {"san_moves", san_moves},
+            {"legal_moves", legal_uci},
+            {"legal_san", legal_san},
+            {"history", history},
         };
+    }
+
+    std::string resultString() const {
+        const auto over = board_.isGameOver();
+        if (over.second == chess::GameResult::NONE) return "*";
+        if (over.second == chess::GameResult::DRAW) return "1/2-1/2";
+        return board_.sideToMove() == chess::Color::WHITE ? "0-1" : "1-0";
     }
 
     json stateReply(const json& req) {
@@ -245,11 +267,16 @@ class GuiSession {
         } catch (const std::exception& e) {
             return errorReply(req, std::string("pgn parse failed: ") + e.what());
         }
-        if (!vis.ok || vis.uci_moves.empty()) return errorReply(req, "no playable game found in pgn");
+        if (!vis.ok) return errorReply(req, "no playable game found in pgn");
+        if (vis.uci_moves.empty() && vis.start_fen == std::string(chess::constants::STARTPOS))
+            return errorReply(req, "no playable game found in pgn");
         std::string fen = vis.start_fen;
         chess::Board next;
         if (!next.setFen(fen)) return errorReply(req, "invalid FEN in pgn");
-        for (const auto& m : vis.uci_moves) next.makeMove<true>(chess::uci::uciToMove(next, m));
+        for (const auto& m : vis.uci_moves) {
+            try { next.makeMove<true>(chess::uci::uciToMove(next, m)); }
+            catch (const std::exception& e) { return errorReply(req, std::string("bad pgn move: ") + e.what()); }
+        }
         board_ = next;
         start_fen_ = fen;
         moves_ = vis.uci_moves;
@@ -258,16 +285,25 @@ class GuiSession {
 
     json exportPgn(const json& req) const {
         chess::Board b;
-        b.setFen(start_fen_);
+        if (!b.setFen(start_fen_)) return errorReply(req, "invalid start position");
+        auto tag = [&](const char* key, const std::string& fallback) -> std::string {
+            if (req.contains(key) && req[key].is_string()) return req[key].get<std::string>();
+            return fallback;
+        };
+        const std::string result = tag("result", resultString());
+        const std::string start_fen = start_fen_;
         std::ostringstream pgn;
-        pgn << "[Event \"FastChess GUI\"]\n[Site \"?\"]\n[Date \"????.??.??\"]\n[Round \"?\"]\n"
-            << "[White \"?\"]\n[Black \"?\"]\n[Result \"*\"]\n";
-        if (start_fen_ != std::string(chess::constants::STARTPOS)) {
-            pgn << "[SetUp \"1\"]\n[FEN \"" << start_fen_ << "\"]\n";
+        pgn << "[Event \"" << tag("event", "FastChess GUI") << "\"]\n"
+            << "[Site \"?\"]\n[Date \"????.??.??\"]\n[Round \"?\"]\n"
+            << "[White \"" << tag("white", "?") << "\"]\n"
+            << "[Black \"" << tag("black", "?") << "\"]\n"
+            << "[Result \"" << result << "\"]\n";
+        if (start_fen != std::string(chess::constants::STARTPOS)) {
+            pgn << "[SetUp \"1\"]\n[FEN \"" << start_fen << "\"]\n";
         }
         pgn << "\n";
         bool white_to_move = b.sideToMove() == chess::Color::WHITE;
-        int number = 1;
+        int number = b.fullMoveNumber();
         for (size_t i = 0; i < moves_.size(); i++) {
             const auto m = chess::uci::uciToMove(b, moves_[i]);
             std::string san;
@@ -279,7 +315,7 @@ class GuiSession {
             if (!white_to_move) number++;
             white_to_move = !white_to_move;
         }
-        pgn << "*\n";
+        pgn << result << "\n";
         auto r = okReply(req);
         r["pgn"] = pgn.str();
         return r;
@@ -299,8 +335,10 @@ class GuiSession {
         cfg.args = req.value("args", "");
         cfg.dir = req.value("dir", "");
         if (req.contains("options") && req["options"].is_object()) {
-            for (auto it = req["options"].begin(); it != req["options"].end(); ++it)
-                cfg.options.emplace_back(it.key(), it.value().dump());
+            for (auto it = req["options"].begin(); it != req["options"].end(); ++it) {
+                const auto value = it.value().is_string() ? it.value().get<std::string>() : it.value().dump();
+                cfg.options.emplace_back(it.key(), value);
+            }
         }
 
         auto session = std::make_unique<EngineSession>();
@@ -315,11 +353,18 @@ class GuiSession {
 
         json options = json::array();
         for (const auto& opt : session->engine->uciOptions().getOptions()) {
-            options.push_back(json{
+            json o{
                 {"name", opt->getName()},
                 {"type", optionTypeName(opt->getType())},
                 {"value", opt->getValue()},
-            });
+            };
+            const auto mn = opt->getMin();
+            const auto mx = opt->getMax();
+            if (!mn.empty()) o["min"] = mn;
+            if (!mx.empty()) o["max"] = mx;
+            const auto choices = opt->getChoices();
+            if (!choices.empty()) o["vars"] = choices;
+            options.push_back(std::move(o));
         }
         json r = okReply(req);
         r["engine"] = id;
@@ -344,11 +389,24 @@ class GuiSession {
     json engineSetOption(const json& req) {
         auto* s = findEngine(req);
         if (!s) return errorReply(req, "unknown engine id");
+        if (s->searching.load()) return errorReply(req, "cannot set option while searching: " + s->id);
         if (!req.contains("name") || !req.contains("value")) return errorReply(req, "missing name/value");
         const auto name = req["name"].get<std::string>();
         const auto value = req["value"].is_string() ? req["value"].get<std::string>() : req["value"].dump();
         if (!send(*s, "setoption name " + name + " value " + value))
             return errorReply(req, "failed to write setoption");
+        if (s->engine->isready().code != engine::process::Status::OK)
+            return errorReply(req, "engine did not become ready after setoption");
+        return okReply(req);
+    }
+
+    json engineNewGame(const json& req) {
+        auto* s = findEngine(req);
+        if (!s) return errorReply(req, "unknown engine id");
+        if (s->searching.load()) return errorReply(req, "cannot start new game while searching: " + s->id);
+        if (!s->engine->ucinewgame()) return errorReply(req, "engine failed ucinewgame");
+        if (s->engine->isready().code != engine::process::Status::OK)
+            return errorReply(req, "engine did not become ready after ucinewgame");
         return okReply(req);
     }
 
@@ -356,6 +414,9 @@ class GuiSession {
         auto* s = findEngine(req);
         if (!s) return errorReply(req, "unknown engine id");
         if (s->searching.load()) return errorReply(req, "engine is already searching: " + s->id);
+        // A completed timed search leaves a joinable thread behind; joining it
+        // before assigning a new one prevents std::terminate() on move 2.
+        if (s->search.joinable()) s->search.join();
 
         std::string go = "go";
         if (req.contains("wtime") || req.contains("btime")) {
@@ -378,42 +439,63 @@ class GuiSession {
         if (req.contains("multipv")) {
             if (!send(*s, "setoption name MultiPV value " + req["multipv"].dump()))
                 return errorReply(req, "failed to set MultiPV");
+            if (s->engine->isready().code != engine::process::Status::OK)
+                return errorReply(req, "engine did not become ready after MultiPV");
         }
 
-        const std::string fen = board_.getFen();
+        // Full move history: engines need it for repetition detection and
+        // lc0's history planes. Never replace it with a bare current FEN.
+        std::string position = start_fen_ == std::string(chess::constants::STARTPOS)
+                                   ? "position startpos"
+                                   : "position fen " + start_fen_;
+        if (!moves_.empty()) {
+            position += " moves";
+            for (const auto& mv : moves_) position += " " + mv;
+        }
+
         const chess::Color stm = board_.sideToMove();
-        if (!send(*s, "position fen " + fen)) return errorReply(req, "failed to send position");
-        if (!send(*s, go)) return errorReply(req, "failed to send go");
+        const std::string id = s->id;
+
+        // Install reader + line callback BEFORE sending anything so an instant
+        // reply (fast mates, nodes 1) cannot arrive before we are listening.
+        s->engine->setupReadEngine();
+        s->engine->setLineCallback([id, stm](const std::string& line) {
+            if (line.rfind("info ", 0) != 0 || line.find("info string") != std::string::npos) return;
+            const auto info = engine::UciEngine::parseInfo(line);
+            if (!info.score.has_value()) return;
+            const auto& sc = *info.score;
+            const int64_t value = stm == chess::Color::BLACK ? -sc.value : sc.value;
+            json ev{
+                {"event", "engine_info"}, {"engine", id},
+                {"depth", info.depth.value_or(0)},
+                {"score", sc.isMate() ? json{{"mate", value}} : json{{"cp", value}}},
+                {"pv", info.pv},
+            };
+            if (info.seldepth) ev["seldepth"] = *info.seldepth;
+            if (info.nodes) ev["nodes"] = *info.nodes;
+            if (info.nps) ev["nps"] = *info.nps;
+            if (info.time) ev["time_ms"] = *info.time;
+            if (info.multipv) ev["multipv"] = *info.multipv;
+            if (info.hashfull) ev["hashfull"] = *info.hashfull;
+            if (info.tbhits) ev["tbhits"] = *info.tbhits;
+            if (info.lowerbound) ev["bound"] = "lower";
+            if (info.upperbound) ev["bound"] = "upper";
+            emit(ev);
+        });
+
+        if (!send(*s, position)) {
+            s->engine->setLineCallback({});
+            return errorReply(req, "failed to send position");
+        }
+        if (!send(*s, go)) {
+            s->engine->setLineCallback({});
+            return errorReply(req, "failed to send go");
+        }
 
         s->searching.store(true);
-        const std::string id = s->id;
         auto* raw = s;
-        s->search = std::thread([this, raw, id, stm, go] {
+        s->search = std::thread([raw, id, go] {
             auto& eng = *raw->engine;
-            eng.setupReadEngine();
-            eng.setLineCallback([id, stm](const std::string& line) {
-                if (line.rfind("info ", 0) != 0 || line.find("info string") != std::string::npos) return;
-                const auto info = engine::UciEngine::parseInfo(line);
-                if (!info.score.has_value()) return;
-                const auto& sc = *info.score;
-                const int64_t value = stm == chess::Color::BLACK ? -sc.value : sc.value;
-                json ev{
-                    {"event", "engine_info"}, {"engine", id},
-                    {"depth", info.depth.value_or(0)},
-                    {"score", sc.isMate() ? json{{"mate", value}} : json{{"cp", value}}},
-                    {"pv", info.pv},
-                };
-                if (info.seldepth) ev["seldepth"] = *info.seldepth;
-                if (info.nodes) ev["nodes"] = *info.nodes;
-                if (info.nps) ev["nps"] = *info.nps;
-                if (info.time) ev["time_ms"] = *info.time;
-                if (info.multipv) ev["multipv"] = *info.multipv;
-                if (info.hashfull) ev["hashfull"] = *info.hashfull;
-                if (info.tbhits) ev["tbhits"] = *info.tbhits;
-                if (info.lowerbound) ev["bound"] = "lower";
-                if (info.upperbound) ev["bound"] = "upper";
-                emit(ev);
-            });
             const auto status = eng.readEngine("bestmove", std::chrono::milliseconds(0));
             eng.setLineCallback({});
             std::string best;
@@ -459,8 +541,10 @@ class GuiSession {
         if (!s) return errorReply(req, "unknown engine id");
         if (s->searching.load()) return errorReply(req, "cannot run compliance while searching");
         try { s->engine->refreshUci(); } catch (...) {}
+        const auto nm = s->engine->idName();
         auto r = okReply(req);
-        r["compliant"] = s->engine->isready().code == engine::process::Status::OK && !s->engine->idName()->empty();
+        r["compliant"] = s->engine->isready().code == engine::process::Status::OK &&
+                         nm.has_value() && !nm->empty();
         return r;
     }
 };
