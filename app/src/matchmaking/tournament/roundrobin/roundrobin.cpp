@@ -140,7 +140,13 @@ void RoundRobin::createMatch(const Scheduler::Pairing& pairing) {
             standings["sprt_enabled"] = sprt_.isEnabled();
             if (sprt_.isEnabled()) {
                 const auto sprt_stats = scoreboard_.getStats(first.name, second.name);
-                standings["sprt"] = events::json{{"llr", sprt_.getLLR(sprt_stats, cfg.report_penta)}};
+                const auto llr        = sprt_.getLLR(sprt_stats, cfg.report_penta);
+                const auto result     = sprt_.getResult(llr);
+                const char* result_s  = result == SPRT_H1 ? "h1" : result == SPRT_H0 ? "h0" : "continue";
+                standings["sprt"]     = events::json{{"llr", llr},
+                                                     {"lower_bound", sprt_.getLowerBound()},
+                                                     {"upper_bound", sprt_.getUpperBound()},
+                                                     {"result", result_s}};
             }
             auto engines_json = events::json::array();
             for (const auto& ec : *config::EngineConfigs) {
@@ -159,6 +165,21 @@ void RoundRobin::createMatch(const Scheduler::Pairing& pairing) {
                     {"elo", elo_diff}, {"elo_error", elo_err}});
             }
             standings["engines"] = std::move(engines_json);
+
+            auto h2h_json = events::json::array();
+            const auto& all_engines = *config::EngineConfigs;
+            for (std::size_t i = 0; i < all_engines.size(); ++i) {
+                for (std::size_t j = i + 1; j < all_engines.size(); ++j) {
+                    const auto st = scoreboard_.getStats(all_engines[i].name, all_engines[j].name);
+                    h2h_json.push_back(events::json{{"a", all_engines[i].name},
+                                                    {"b", all_engines[j].name},
+                                                    {"wins", st.wins},
+                                                    {"losses", st.losses},
+                                                    {"draws", st.draws}});
+                }
+            }
+            standings["h2h"] = std::move(h2h_json);
+
             events::EventWriter::emit(standings);
         }
 
