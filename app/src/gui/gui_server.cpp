@@ -399,6 +399,7 @@ class GuiSession {
         auto* s = findEngine(req);
         if (!s) return errorReply(req, "unknown engine id");
         if (s->searching.load()) return errorReply(req, "cannot set option while searching: " + s->id);
+        if (s->search.joinable()) s->search.join();
         if (!req.contains("name") || !req.contains("value")) return errorReply(req, "missing name/value");
         const auto name = req["name"].get<std::string>();
         const auto value = req["value"].is_string() ? req["value"].get<std::string>() : req["value"].dump();
@@ -413,6 +414,7 @@ class GuiSession {
         auto* s = findEngine(req);
         if (!s) return errorReply(req, "unknown engine id");
         if (s->searching.load()) return errorReply(req, "cannot start new game while searching: " + s->id);
+        if (s->search.joinable()) s->search.join();
         if (!s->engine->ucinewgame()) return errorReply(req, "engine failed ucinewgame");
         if (s->engine->isready().code != engine::process::Status::OK)
             return errorReply(req, "engine did not become ready after ucinewgame");
@@ -527,8 +529,10 @@ class GuiSession {
             }
             json ev{{"event", "bestmove"}, {"engine", id}, {"move", best}, {"ok", status.code == engine::process::Status::OK}};
             if (go == "go infinite") ev["infinite"] = true;
-            emit(ev);
+            // Clear searching BEFORE emitting bestmove so an immediate follow-up
+            // engine_go/engine_newgame from the GUI cannot race with this flag.
             raw->searching.store(false);
+            emit(ev);
         });
         return okReply(req);
     }
@@ -562,6 +566,7 @@ class GuiSession {
         auto* s = findEngine(req);
         if (!s) return errorReply(req, "unknown engine id");
         if (s->searching.load()) return errorReply(req, "cannot run compliance while searching");
+        if (s->search.joinable()) s->search.join();
         try { s->engine->refreshUci(); } catch (...) {}
         const auto nm = s->engine->idName();
         auto r = okReply(req);
