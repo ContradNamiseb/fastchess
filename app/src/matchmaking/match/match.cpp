@@ -616,6 +616,10 @@ void Match::emitMoveEvent(const Player& us, const Player& them, Color us_color, 
     event["legal"]  = md.legal;
 
     if (applied) {
+        try {
+            event["san"] = chess::uci::moveToSan(board_, move);
+        } catch (...) {
+        }
         auto board = board_;
         board.makeMove<true>(move);
         event["fen"] = board.getFen();
