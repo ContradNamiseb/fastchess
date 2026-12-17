@@ -493,16 +493,36 @@ class GuiSession {
 
         // Full move history: engines need it for repetition detection and
         // lc0's history planes. Never replace it with a bare current FEN.
+        // Optional `ply` analyzes a prefix without mutating board_ / moves_.
+        size_t move_count = moves_.size();
+        bool custom_ply = false;
+        if (req.contains("ply") && req["ply"].is_number_integer()) {
+            const int64_t p = req["ply"].get<int64_t>();
+            move_count = static_cast<size_t>(std::clamp<int64_t>(p, 0, static_cast<int64_t>(moves_.size())));
+            custom_ply = (move_count != moves_.size());
+        }
+
         std::string position = start_fen_ == std::string(chess::constants::STARTPOS)
                                    ? "position startpos"
                                    : "position fen " + start_fen_;
-        if (!moves_.empty() || (ponder && !ponder_move.empty())) {
+        if (move_count > 0 || (ponder && !ponder_move.empty())) {
             position += " moves";
-            for (const auto& mv : moves_) position += " " + mv;
+            for (size_t i = 0; i < move_count; ++i) position += " " + moves_[i];
             if (ponder && !ponder_move.empty()) position += " " + ponder_move;
         }
 
         chess::Board searchBoard = board_;
+        if (custom_ply) {
+            chess::Board prefixBoard;
+            if (prefixBoard.setFen(start_fen_)) {
+                for (size_t i = 0; i < move_count; ++i) {
+                    auto m = tryMove(prefixBoard, moves_[i]);
+                    if (!m.has_value()) break;
+                    prefixBoard.makeMove<true>(*m);
+                }
+                searchBoard = prefixBoard;
+            }
+        }
         if (ponder && !ponder_move.empty()) {
             auto pm = tryMove(searchBoard, ponder_move);
             if (!pm.has_value()) return errorReply(req, "illegal ponder_move: " + ponder_move);
