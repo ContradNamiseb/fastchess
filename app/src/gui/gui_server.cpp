@@ -214,6 +214,9 @@ class GuiSession {
         const std::string fen = req.value("fen", std::string(chess::constants::STARTPOS));
         chess::Board next;
         if (!next.setFen(fen)) return errorReply(req, "invalid fen");
+        // Store the canonical 6-field FEN (strips EPD opcodes / extra whitespace)
+        // so `position fen <start_fen_>` is always valid for strict UCI engines like Lc0.
+        const std::string canonical_start = next.getFen();
         std::vector<std::string> applied;
         if (req.contains("moves") && req["moves"].is_array()) {
             for (const auto& mv : req["moves"]) {
@@ -225,7 +228,7 @@ class GuiSession {
             }
         }
         board_ = next;
-        start_fen_ = fen;
+        start_fen_ = canonical_start;
         moves_ = std::move(applied);
         return stateReply(req);
     }
@@ -275,12 +278,13 @@ class GuiSession {
         std::string fen = vis.start_fen;
         chess::Board next;
         if (!next.setFen(fen)) return errorReply(req, "invalid FEN in pgn");
+        const std::string canonical_start = next.getFen();
         for (const auto& m : vis.uci_moves) {
             try { next.makeMove<true>(chess::uci::uciToMove(next, m)); }
             catch (const std::exception& e) { return errorReply(req, std::string("bad pgn move: ") + e.what()); }
         }
         board_ = next;
-        start_fen_ = fen;
+        start_fen_ = canonical_start;
         moves_ = vis.uci_moves;
         return stateReply(req);
     }
