@@ -537,6 +537,18 @@ UciInfo UciEngine::parseInfo(std::string_view info_line) {
             parse_integer(result.nodes, i + 1);
         } else if (token == "nps") {
             parse_integer(result.nps, i + 1);
+        } else if (token == "eps") {
+            parse_integer(result.eps, i + 1);
+        } else if (token == "movesleft") {
+            parse_integer(result.movesleft, i + 1);
+        } else if (token == "wdl") {
+            if (i + 3 < tokens.size()) {
+                std::optional<int> w, d, l;
+                parse_integer(w, i + 1);
+                parse_integer(d, i + 2);
+                parse_integer(l, i + 3);
+                if (w && d && l) result.wdl = std::array<int, 3>{*w, *d, *l};
+            }
         } else if (token == "tbhits") {
             parse_integer(result.tbhits, i + 1);
         } else if (token == "hashfull") {

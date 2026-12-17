@@ -674,6 +674,17 @@ engine::process::IProcess::LineCallback Match::thinkingCallback(const Player& us
         if (info.seldepth) event["seldepth"] = *info.seldepth;
         if (info.nodes) event["nodes"] = *info.nodes;
         if (info.nps) event["nps"] = *info.nps;
+        if (info.eps) event["eps"] = *info.eps;
+        if (info.movesleft) event["movesleft"] = *info.movesleft;
+        if (info.wdl) {
+            const auto& wdl = *info.wdl;
+            if (us_color == chess::Color::BLACK)
+                event["wdl"] = events::json::array({wdl[2], wdl[1], wdl[0]});
+            else
+                event["wdl"] = events::json::array({wdl[0], wdl[1], wdl[2]});
+        }
+        if (info.hashfull) event["hashfull"] = *info.hashfull;
+        if (info.tbhits) event["tbhits"] = *info.tbhits;
         if (info.time) event["time_ms"] = *info.time;
         if (!info.pv.empty()) event["pv"] = info.pv;
 

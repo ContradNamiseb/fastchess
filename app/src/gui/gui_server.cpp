@@ -362,6 +362,38 @@ class GuiSession {
             return errorReply(req, std::string("engine failed to start: ") + e.what());
         }
 
+        // Apply all configured UCI options (Threads first, matching UciEngine::refreshUci),
+        // and auto-enable WDL / EPS / MovesLeft when advertised unless explicitly configured.
+        auto hasExplicitOpt = [&](const std::string& optName) {
+            for (const auto& kv : cfg.options) {
+                if (kv.first.size() == optName.size() &&
+                    std::equal(kv.first.begin(), kv.first.end(), optName.begin(),
+                               [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); })) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        auto orderedOpts = cfg.options;
+        std::stable_partition(orderedOpts.begin(), orderedOpts.end(),
+                              [](const auto& kv) { return kv.first == "Threads"; });
+        bool sentOpt = false;
+        for (const auto& kv : orderedOpts) {
+            send(*session, "setoption name " + kv.first + " value " + kv.second);
+            sentOpt = true;
+        }
+        for (const auto& opt : session->engine->uciOptions().getOptions()) {
+            const auto& nm = opt->getName();
+            if ((nm == "UCI_ShowWDL" || nm == "UCI_ShowEPS" || nm == "UCI_ShowMovesLeft") &&
+                !hasExplicitOpt(nm)) {
+                send(*session, "setoption name " + nm + " value true");
+                sentOpt = true;
+            }
+        }
+        if (sentOpt) {
+            (void)session->engine->isready();
+        }
+
         json options = json::array();
         for (const auto& opt : session->engine->uciOptions().getOptions()) {
             json o{
@@ -509,6 +541,16 @@ class GuiSession {
             if (info.seldepth) ev["seldepth"] = *info.seldepth;
             if (info.nodes) ev["nodes"] = *info.nodes;
             if (info.nps) ev["nps"] = *info.nps;
+            if (info.eps) ev["eps"] = *info.eps;
+            if (info.movesleft) ev["movesleft"] = *info.movesleft;
+            if (info.wdl) {
+                const auto& wdl = *info.wdl;
+                // Normalize WDL to White POV to match score orientation.
+                if (stm == chess::Color::BLACK)
+                    ev["wdl"] = json::array({wdl[2], wdl[1], wdl[0]});
+                else
+                    ev["wdl"] = json::array({wdl[0], wdl[1], wdl[2]});
+            }
             if (info.time) ev["time_ms"] = *info.time;
             if (info.multipv) ev["multipv"] = *info.multipv;
             if (info.hashfull) ev["hashfull"] = *info.hashfull;

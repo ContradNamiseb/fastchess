@@ -17,6 +17,7 @@
 #    include <engine/process/process_posix.hpp>
 #endif
 
+#include <array>
 #include <core/config/config.hpp>
 #include <engine/option/option_factory.hpp>
 #include <engine/option/options.hpp>
@@ -34,6 +35,9 @@ struct UciInfo {
     std::optional<int64_t> seldepth;
     std::optional<uint64_t> nodes;
     std::optional<uint64_t> nps;
+    std::optional<uint64_t> eps;
+    std::optional<int64_t> movesleft;
+    std::optional<std::array<int, 3>> wdl;
     std::optional<uint64_t> tbhits;
     std::optional<int64_t> hashfull;
     std::optional<int64_t> multipv;
