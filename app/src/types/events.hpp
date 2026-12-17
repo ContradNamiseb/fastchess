@@ -15,6 +15,8 @@ struct Events {
     bool multipv = false;
     // minimum interval between two thinking events of one game, in milliseconds
     int info_interval_ms = 250;
+    // stop gracefully when "stop" is read on stdin or stdin closes (GUI control)
+    bool control = false;
 
     [[nodiscard]] bool enabled() const noexcept { return !file.empty(); }
 };

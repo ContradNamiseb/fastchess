@@ -501,6 +501,8 @@ void parseEvents(const KeyValuePairs& params, ArgumentData& argument_data) {
         } else if (key == "interval") {
             events.info_interval_ms = parseScalar<int>(value);
             if (events.info_interval_ms < 0) OptionsParser::throwMissing("events", key, value);
+        } else if (key == "control" && is_bool(value)) {
+            events.control = value == "true";
         } else {
             OptionsParser::throwMissing("events", key, value);
         }

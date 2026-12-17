@@ -73,6 +73,26 @@ void TournamentManager::start(const cli::Args& args) {
         events::EventWriter::open(config::TournamentConfig->events.file);
     }
 
+    if (config::TournamentConfig->events.control) {
+        std::thread([] {
+            std::string line;
+            while (std::getline(std::cin, line)) {
+                while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+                if (line == "stop" || line == "abort") {
+                    atomic::interrupted          = true;
+                    atomic::stop                 = true;
+                    atomic::abnormal_termination = true;
+                    return;
+                }
+            }
+            // Controller closed stdin (GUI exited): wind the tournament down so
+            // config files are saved and no engine processes are left behind.
+            atomic::interrupted          = true;
+            atomic::stop                 = true;
+            atomic::abnormal_termination = true;
+        }).detach();
+    }
+
     LOG_INFO("Starting tournament...");
     tournament->start();
 
