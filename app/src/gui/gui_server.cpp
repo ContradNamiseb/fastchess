@@ -126,6 +126,7 @@ class GuiSession {
         if (cmd == "engine_newgame") return engineNewGame(req);
         if (cmd == "engine_setoption") return engineSetOption(req);
         if (cmd == "engine_go") return engineGo(req);
+        if (cmd == "engine_ponderhit") return enginePonderHit(req);
         if (cmd == "engine_stop") return engineStop(req);
         if (cmd == "engine_unload") return engineUnload(req);
         if (cmd == "engine_compliance") return engineCompliance(req);
@@ -143,6 +144,7 @@ class GuiSession {
         std::unique_ptr<engine::UciEngine> engine;
         std::thread search;
         std::atomic<bool> searching{false};
+        std::atomic<bool> pondering{false};
         std::mutex writeMutex;
     };
 
@@ -429,7 +431,10 @@ class GuiSession {
         // before assigning a new one prevents std::terminate() on move 2.
         if (s->search.joinable()) s->search.join();
 
-        std::string go = "go";
+        const bool ponder = req.value("ponder", false);
+        const std::string ponder_move = req.value("ponder_move", std::string());
+
+        std::string go = ponder ? "go ponder" : "go";
         if (req.contains("wtime") || req.contains("btime")) {
             if (req.contains("wtime")) go += " wtime " + req["wtime"].dump();
             if (req.contains("btime")) go += " btime " + req["btime"].dump();
@@ -443,9 +448,9 @@ class GuiSession {
         } else if (req.contains("nodes")) {
             go += " nodes " + req["nodes"].dump();
         } else if (req.value("infinite", false)) {
-            go += " infinite";
+            if (!ponder) go += " infinite";
         } else {
-            go += " infinite";
+            if (!ponder) go += " infinite";
         }
         if (req.contains("multipv")) {
             if (!send(*s, "setoption name MultiPV value " + req["multipv"].dump()))
@@ -459,14 +464,20 @@ class GuiSession {
         std::string position = start_fen_ == std::string(chess::constants::STARTPOS)
                                    ? "position startpos"
                                    : "position fen " + start_fen_;
-        if (!moves_.empty()) {
+        if (!moves_.empty() || (ponder && !ponder_move.empty())) {
             position += " moves";
             for (const auto& mv : moves_) position += " " + mv;
+            if (ponder && !ponder_move.empty()) position += " " + ponder_move;
         }
 
-        const chess::Color stm = board_.sideToMove();
+        chess::Board searchBoard = board_;
+        if (ponder && !ponder_move.empty()) {
+            auto pm = tryMove(searchBoard, ponder_move);
+            if (!pm.has_value()) return errorReply(req, "illegal ponder_move: " + ponder_move);
+            searchBoard.makeMove<true>(*pm);
+        }
+        const chess::Color stm = searchBoard.sideToMove();
         const std::string id = s->id;
-        const chess::Board searchBoard = board_;
 
         // Install reader + line callback BEFORE sending anything so an instant
         // reply (fast mates, nodes 1) cannot arrive before we are listening.
@@ -516,6 +527,7 @@ class GuiSession {
             return errorReply(req, "failed to send go");
         }
 
+        s->pondering.store(ponder);
         s->searching.store(true);
         auto* raw = s;
         s->search = std::thread([raw, id, go] {
@@ -523,17 +535,42 @@ class GuiSession {
             const auto status = eng.readEngine("bestmove", std::chrono::milliseconds(0));
             eng.setLineCallback({});
             std::string best;
+            std::string ponder_out;
             {
                 std::lock_guard<std::mutex> lock(raw->writeMutex);
                 best = eng.bestmove(false).value_or("");
+                const auto lines = eng.getStdoutLines();
+                if (!lines.empty()) {
+                    std::istringstream iss(lines.back()->line);
+                    std::string tok;
+                    while (iss >> tok) {
+                        if (tok == "ponder") {
+                            iss >> ponder_out;
+                            break;
+                        }
+                    }
+                }
             }
+            const bool ended_as_ponder = raw->pondering.exchange(false);
             json ev{{"event", "bestmove"}, {"engine", id}, {"move", best}, {"ok", status.code == engine::process::Status::OK}};
+            if (!ponder_out.empty() && ponder_out != "(none)") ev["ponder"] = ponder_out;
+            if (ended_as_ponder) ev["was_ponder"] = true;
             if (go == "go infinite") ev["infinite"] = true;
             // Clear searching BEFORE emitting bestmove so an immediate follow-up
             // engine_go/engine_newgame from the GUI cannot race with this flag.
             raw->searching.store(false);
             emit(ev);
         });
+        return okReply(req);
+    }
+
+    json enginePonderHit(const json& req) {
+        auto* s = findEngine(req);
+        if (!s) return errorReply(req, "unknown engine id");
+        if (!s->searching.load() || !s->pondering.load())
+            return errorReply(req, "engine is not pondering: " + s->id);
+        s->pondering.store(false);
+        if (!send(*s, "ponderhit")) return errorReply(req, "failed to send ponderhit");
         return okReply(req);
     }
 
